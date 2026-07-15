@@ -1,41 +1,70 @@
-/* =========================
-   STORAGE KEYS (harus di atas agar tidak TDZ)
-========================= */
+/* ==========================================================================
+   PERSISTENSI & KUNCI PENYIMPANAN LOCALSTORAGE
+   ========================================================================== */
 const STORAGE_KEY_STOK = 'stokBarang';
-let editIndex = -1;
-/* =========================
-   LOAD AWAL
-========================= */
-loadData();
-loadProfil();
-initStokDariDaftarBarang();
+const STORAGE_KEY_PENJUALAN = 'penjualan';
+const STORAGE_KEY_PENGELUARAN = 'pengeluaran';
+const STORAGE_KEY_MASUK = 'masuk';
+const STORAGE_KEY_KELUAR = 'keluar';
+const STORAGE_KEY_REKAP_MASTER = 'rekapanHarianMaster';
 
-/* =========================
-   UTILITAS
-========================= */
+let editIndex = -1;
+
+// Sinkronisasi Inisialisasi Sistem
+document.addEventListener('DOMContentLoaded', () => {
+    initStokDariDaftarBarang();
+    loadData();
+    loadProfil();
+    
+    // Set default filter tanggal rekapan ke hari ini agar mudah dibaca
+    const inputTanggal = document.getElementById("tanggalRekap");
+    if(inputTanggal) inputTanggal.value = dapatkanTanggalYMD();
+    
+    hideLoading();
+});
+
+/* ==========================================================================
+   FUNGSI INDIKATOR LOADING & UTILITAS
+   ========================================================================== */
+function showLoading() {
+    document.getElementById('loadingOverlay').classList.add('show');
+}
+
+function hideLoading() {
+    document.getElementById('loadingOverlay').classList.remove('show');
+}
+
 function rupiah(angka){
     return "Rp " + Number(angka || 0).toLocaleString("id-ID");
 }
 
 function tanggalHariIni(){
-    return new Date().toLocaleDateString("id-ID");
+    const d = new Date();
+    return d.toLocaleDateString("id-ID");
+}
+
+function dapatkanTanggalYMD() {
+    const d = new Date();
+    const mm = String(d.getMonth() + 1).padStart(2, '0');
+    const dd = String(d.getDate()).padStart(2, '0');
+    return `${d.getFullYear()}-${mm}-${dd}`;
 }
 
 function getData(key){
     return JSON.parse(localStorage.getItem(key)) || [];
 }
 
-function setData(key,data){
+function setData(key, data){
     localStorage.setItem(key, JSON.stringify(data));
 }
 
-/* =========================
-   PROFIL TOKO
-========================= */
+/* ==========================================================================
+   PROFIL CONFIGURATION
+   ========================================================================== */
 function simpanProfilToko(){
-    localStorage.setItem("namaToko", document.getElementById("namaToko").value);
-    localStorage.setItem("namaCabang", document.getElementById("namaCabang").value);
-    alert("Profil toko berhasil disimpan");
+    localStorage.setItem("namaToko", document.getElementById("namaToko").value.toUpperCase());
+    localStorage.setItem("namaCabang", document.getElementById("namaCabang").value.toUpperCase());
+    alert("✅ Konfigurasi profil cabang toko berhasil diperbarui!");
 }
 
 function loadProfil(){
@@ -43,364 +72,318 @@ function loadProfil(){
     document.getElementById("namaCabang").value = localStorage.getItem("namaCabang") || "";
 }
 
-/* =========================
-   TOTAL OTOMATIS
-========================= */
 function hitungTotal(){
     let jumlah = Number(document.getElementById("qty").value) || 0;
     let harga = Number(document.getElementById("harga").value.replace(/\./g,'')) || 0;
     document.getElementById("total").value = jumlah * harga;
 }
 
-/* =========================
-   PENJUALAN
-========================= */
-function tambahPenjualan(){
-    console.log('[DEBUG] tambahPenjualan() dipanggil');
+/* ==========================================================================
+   CORE CORE LOGIC: PROSES OTOMATISASI REKAPAN PERMANEN (PRO)
+   ========================================================================== */
+function sinkronisasiKeRekapMasterOtomatis() {
+    // Fungsi vital ini mengambil semua snapshot input text/tabel dan menyimpannya secara otomatis ke database rekapan
+    const tglKunci = dapatkanTanggalYMD();
+    let rekapMaster = JSON.parse(localStorage.getItem(STORAGE_KEY_REKAP_MASTER)) || {};
 
-    let data = getData("penjualan");
-    console.log('[DEBUG] penjualan sebelum:', data);
+    const penjualan = getData(STORAGE_KEY_PENJUALAN);
+    const pengeluaran = getData(STORAGE_KEY_PENGELUARAN);
+    const masuk = getData(STORAGE_KEY_MASUK);
+    const keluar = getData(STORAGE_KEY_KELUAR);
 
-    let namaBarang = document.getElementById("barang").value.trim().toUpperCase();
-    let qtyJual = Number(document.getElementById("qty").value) || 0;
-    let hargaJual = Number(document.getElementById("harga").value.replace(/\./g,'')) || 0;
-
-    if (!namaBarang || qtyJual <= 0 || hargaJual <= 0) {
-        alert("Silakan lengkapi Nama Barang, Jumlah, dan Harga dengan benar!");
-        return;
-    }
-
-    let item = {
-        no: data.length + 1,
-        barang: namaBarang,
-        qty: qtyJual,
-        harga: hargaJual,
-        total: document.getElementById("total").value,
-        tanggal: tanggalHariIni()
+    // Kunci data berdasarkan ID Tanggal YMD
+    rekapMaster[tglKunci] = {
+        penjualan: penjualan.filter(x => x.tanggalKunci === tglKunci || x.tanggal === tanggalHariIni()),
+        pengeluaran: pengeluaran,
+        masuk: masuk,
+        keluar: keluar
     };
 
-    // ===== OTOMATIS KURANGI STOK SAAT JUAL =====
-    if (namaBarang && qtyJual > 0) {
-        const stok = getStokData();
+    localStorage.setItem(STORAGE_KEY_REKAP_MASTER, JSON.stringify(rekapMaster));
+}
 
+function tambahPenjualan(){
+    showLoading();
+    setTimeout(() => {
+        let data = getData(STORAGE_KEY_PENJUALAN);
+        let namaBarang = document.getElementById("barang").value.trim().toUpperCase();
+        let qtyJual = Number(document.getElementById("qty").value) || 0;
+        let hargaJual = Number(document.getElementById("harga").value.replace(/\./g,'')) || 0;
+
+        if (!namaBarang || qtyJual <= 0 || hargaJual <= 0) {
+            hideLoading();
+            alert("⚠️ Lengkapi Nama Barang, Qty, dan Harga dengan valid!");
+            return;
+        }
+
+        let item = {
+            no: editIndex >= 0 ? data[editIndex].no : data.length + 1,
+            barang: namaBarang,
+            qty: qtyJual,
+            harga: hargaJual,
+            total: document.getElementById("total").value,
+            tanggal: tanggalHariIni(),
+            tanggalKunci: dapatkanTanggalYMD()
+        };
+
+        // Potong Stok Otomatis
+        const stok = getStokData();
         if (editIndex >= 0) {
             const oldItem = data[editIndex];
-            const oldNama = oldItem.barang.toUpperCase();
-            const oldQty = Number(oldItem.qty) || 0;
-            if (oldNama && oldQty > 0) {
-                stok[oldNama] = (stok[oldNama] || 0) + oldQty;
-            }
+            stok[oldItem.barang] = (stok[oldItem.barang] || 0) + oldItem.qty;
         }
 
         const stokSaatIni = stok[namaBarang] || 0;
-
         if (stokSaatIni < qtyJual) {
-            if (!confirm(
-                '⚠️ STOK TIDAK MENCUKUPI\n\n' +
-                'Barang: ' + namaBarang + '\n' +
-                'Stok tersedia: ' + stokSaatIni + '\n' +
-                'Dibutuhkan: ' + qtyJual + '\n\n' +
-                'Tetap lanjutkan penjualan?'
-            )) {
-                if (editIndex >= 0) {
-                    const oldItem = data[editIndex];
-                    const oldNama = oldItem.barang.toUpperCase();
-                    const oldQty = Number(oldItem.qty) || 0;
-                    if (oldNama && oldQty > 0) {
-                        stok[oldNama] = Math.max(0, (stok[oldNama] || 0) - oldQty);
-                    }
-                }
+            if (!confirm(`⚠️ STOK MINIM: ${namaBarang}\nSisa gudang: ${stokSaatIni}. Tetap lanjutkan penjualan?`)) {
+                hideLoading();
                 return;
             }
-            stok[namaBarang] = 0;
+        }
+        
+        stok[namaBarang] = Math.max(0, stokSaatIni - qtyJual);
+        setStokData(stok);
+
+        if(editIndex >= 0){
+            data[editIndex] = item;
+            editIndex = -1;
         } else {
-            stok[namaBarang] = stokSaatIni - qtyJual;
+            data.push(item);
         }
 
-        setStokData(stok);
+        setData(STORAGE_KEY_PENJUALAN, data);
+        
+        // Pembersihan Otomatis Form Pengisian
+        document.getElementById("barang").value="";
+        document.getElementById("qty").value="";
+        document.getElementById("harga").value="";
+        document.getElementById("total").value="";
+
+        sinkronisasiKeRekapMasterOtomatis();
+        loadData();
+        hideLoading();
+    }, 400);
+}
+
+function lihatRekap() {
+    showLoading();
+    setTimeout(() => {
+        const tglDipilih = document.getElementById("tanggalRekap").value;
+        if(!tglDipilih) {
+            hideLoading();
+            alert("Silakan tentukan tanggal target arsip terlebih dahulu.");
+            return;
+        }
+
+        const rekapMaster = JSON.parse(localStorage.getItem(STORAGE_KEY_REKAP_MASTER)) || {};
+        const dataHariItu = rekapMaster[tglDipilih];
+
+        if (!dataHariItu) {
+            document.getElementById("hasilRekap").innerHTML = `<p class="placeholder-text">❌ Tidak ditemukan riwayat rekapan data pada tanggal ${tglDipilih}.</p>`;
+            hideLoading();
+            return;
+        }
+
+        let totalJual = 0; let totalKeluar = 0;
+        let html = `<h3>📅 Hasil Rekap Log Cabang: ${tglDipilih}</h3><hr style="margin:12px 0; border:0; border-top:1px solid #cbd5e1;">`;
+
+        // Render Tabel Penjualan Tanggal Terpilih
+        html += `<h4>🛒 Penjualan Terarsip</h4><table class="modern-table"><thead><tr><th>Barang</th><th>Qty</th><th>Harga</th><th>Total</th></tr></thead><tbody>`;
+        if(dataHariItu.penjualan && dataHariItu.penjualan.length > 0) {
+            dataHariItu.penjualan.forEach(x => {
+                totalJual += Number(x.total);
+                html += `<tr><td>${x.barang}</td><td>${x.qty}</td><td>${rupiah(x.harga)}</td><td>${rupiah(x.total)}</td></tr>`;
+            });
+        } else { html += `<tr><td colspan="4">Tidak ada penjualan.</td></tr>`; }
+        html += `</tbody></table>`;
+
+        // Render Pengeluaran
+        html += `<h4 style="margin-top:16px;">💸 Pengeluaran Operasional</h4><table class="modern-table"><thead><tr><th>Keperluan</th><th>Nominal</th></tr></thead><tbody>`;
+        if(dataHariItu.pengeluaran && dataHariItu.pengeluaran.length > 0) {
+            dataHariItu.pengeluaran.forEach(x => {
+                totalKeluar += Number(x.total);
+                html += `<tr><td>${x.nama}</td><td>${rupiah(x.total)}</td></tr>`;
+            });
+        } else { html += `<tr><td colspan="2">Tidak ada pengeluaran.</td></tr>`; }
+        html += `</tbody></table>`;
+
+        // Ringkasan Finansial Akurat
+        html += `
+        <div style="margin-top:16px; background:#fff; padding:16px; border-radius:8px; border:1px solid #e2e8f0;">
+            <p><strong>Total Penjualan:</strong> ${rupiah(totalJual)}</p>
+            <p><strong>Total Pengeluaran:</strong> ${rupiah(totalKeluar)}</p>
+            <p style="font-size:16px; color:var(--success)"><strong>Profit Bersih:</strong> ${rupiah(totalJual - totalKeluar)}</p>
+        </div>`;
+
+        document.getElementById("hasilRekap").innerHTML = html;
+        hideLoading();
+    }, 500);
+}
+
+function bukaModalTutupBuku() {
+    if (confirm("🔒 Anda ingin melakukan PROSES TUTUP BUKU?\n\nTindakan ini akan memigrasi data hari ini ke rekapan permanen dan mengosongkan layar kerja aktif agar esok hari tim karyawan Anda dapat langsung bekerja bersih tanpa perlu menghapus manual.")) {
+        showLoading();
+        setTimeout(() => {
+            sinkronisasiKeRekapMasterOtomatis();
+            
+            // Mengosongkan workspace harian aktif demi efisiensi kerja esok hari
+            localStorage.removeItem(STORAGE_KEY_PENJUALAN);
+            localStorage.removeItem(STORAGE_KEY_PENGELUARAN);
+            localStorage.removeItem(STORAGE_KEY_MASUK);
+            localStorage.removeItem(STORAGE_KEY_KELUAR);
+
+            loadData();
+            hideLoading();
+            alert("✅ Sukses Tutup Buku! Seluruh teks & tabel diarsipkan. Lembar kerja siap digunakan kembali.");
+        }, 600);
     }
+}
 
-    if(editIndex >= 0){
-        data[editIndex] = item;
-        editIndex = -1;
-    }else{
-        data.push(item);
-    }
+/* ==========================================================================
+   TRANSAKSI PENDUKUNG (PENGELUARAN, BARANG MASUK & KELUAR)
+   ========================================================================= */
+function tambahPengeluaran(){
+    let data = getData(STORAGE_KEY_PENGELUARAN);
+    let nama = document.getElementById("namaPengeluaran").value.trim().toUpperCase();
+    let total = document.getElementById("nilaiPengeluaran").value.trim();
 
-    setData("penjualan", data);
+    if(!nama || !total) return alert("Isi parameter pengeluaran!");
 
-    document.getElementById("barang").value="";
-    document.getElementById("qty").value="";
-    document.getElementById("harga").value="";
-    document.getElementById("total").value="";
-
+    data.push({ nama: nama, total: total, tanggal: tanggalHariIni() });
+    setData(STORAGE_KEY_PENGELUARAN, data);
+    document.getElementById("namaPengeluaran").value = "";
+    document.getElementById("nilaiPengeluaran").value = "";
+    
+    sinkronisasiKeRekapMasterOtomatis();
     loadData();
 }
 
-function tampilPenjualan(){
-
-    let data = getData("penjualan");
-
-    let html="";
-
-    data.forEach((item,index)=>{
-
-  html += `
-<tr>
-    <td>${item.no}</td>
-    <td>${item.barang}</td>
-    <td>${item.qty}</td>
-    <td>${rupiah(item.harga)}</td>
-    <td>${rupiah(item.total)}</td>
-    <td>${item.tanggal}</td>
-    <td>
-
-        <button
-        class="btnedit"
-        onclick="editPenjualan(${index})">
-
-        Edit
-
-        </button>
-
-        <button
-        class="btnhapus"
-        onclick="hapusPenjualan(${index})">
-
-        Hapus
-
-        </button>
-
-    </td>
-</tr>
-`;
-
-    });
-
-    document.getElementById(
-    "listPenjualan"
-    ).innerHTML = html;
-
-}
-
-
-function hapusPenjualan(index){
-    if(confirm("Hapus data?")){
-        let data = getData("penjualan");
-
-        const item = data[index];
-        const namaBarang = (item.barang || '').toUpperCase();
-        const qty = Number(item.qty) || 0;
-        if (namaBarang && qty > 0) {
-            const stok = getStokData();
-            stok[namaBarang] = (stok[namaBarang] || 0) + qty;
-            setStokData(stok);
-        }
-
-        data.splice(index, 1);
-        setData("penjualan", data);
-        loadData();
-    }
-}
-
-
-
-function editPenjualan(index){
-    let data = getData("penjualan");
-    let item = data[index];
-
-    document.getElementById("no").value = item.no;
-    document.getElementById("barang").value = item.barang;
-    document.getElementById("qty").value = item.qty;
-    document.getElementById("harga").value = Number(item.harga).toLocaleString("id-ID");
-    document.getElementById("total").value = item.total;
-
-    editIndex = index;
-}
-
-/* =========================
-   BARANG MASUK
-========================= */
 function tambahMasuk(){
-    let data = getData("masuk");
+    let data = getData(STORAGE_KEY_MASUK);
     let namaBarang = document.getElementById("barangMasuk").value.trim().toUpperCase();
     let jumlah = Number(document.getElementById("jumlahMasuk").value) || 0;
 
-    if (!namaBarang || jumlah <= 0) {
-        alert("Nama barang dan jumlah harus diisi dengan benar");
-        return;
-    }
+    if (!namaBarang || jumlah <= 0) return alert("Input tidak valid!");
 
     const stok = getStokData();
     stok[namaBarang] = (stok[namaBarang] || 0) + jumlah;
     setStokData(stok);
 
-    data.push({
-        barang: namaBarang,
-        jumlah: jumlah,
-        tanggal: tanggalHariIni()
-    });
-
-    setData("masuk", data);
+    data.push({ barang: namaBarang, jumlah: jumlah, tanggal: tanggalHariIni() });
+    setData(STORAGE_KEY_MASUK, data);
     document.getElementById("barangMasuk").value="";
     document.getElementById("jumlahMasuk").value="";
 
+    sinkronisasiKeRekapMasterOtomatis();
     loadData();
 }
 
-function tampilMasuk(){
-    let data = getData("masuk");
-    let html="";
-
-    data.forEach((item, index)=>{
-        html += `
-        <li>
-            ${item.barang} (${item.jumlah})
-            <button class="btnhapus" onclick="hapusMasuk(${index})">Hapus</button>
-        </li>`;
-    });
-
-    document.getElementById("listMasuk").innerHTML = html;
-}
-
-function hapusMasuk(index){
-    let data = getData("masuk");
-    const item = data[index];
-    const namaBarang = (item.barang || '').toUpperCase();
-    const jumlah = Number(item.jumlah) || 0;
-    if (namaBarang && jumlah > 0) {
-        const stok = getStokData();
-        stok[namaBarang] = Math.max(0, (stok[namaBarang] || 0) - jumlah);
-        setStokData(stok);
-    }
-
-    data.splice(index, 1);
-    setData("masuk", data);
-    loadData();
-}
-
-/* =========================
-   BARANG KELUAR
-========================= */
 function tambahKeluar(){
-    let data = getData("keluar");
+    let data = getData(STORAGE_KEY_KELUAR);
     let namaBarang = document.getElementById("barangKeluar").value.trim().toUpperCase();
     let jumlah = Number(document.getElementById("jumlahKeluar").value) || 0;
 
-    if (!namaBarang || jumlah <= 0) {
-        alert("Nama barang dan jumlah harus diisi dengan benar");
-        return;
-    }
+    if (!namaBarang || jumlah <= 0) return alert("Input tidak valid!");
 
     const stok = getStokData();
     stok[namaBarang] = Math.max(0, (stok[namaBarang] || 0) - jumlah);
     setStokData(stok);
 
-    data.push({
-        barang: namaBarang,
-        jumlah: jumlah,
-        tanggal: tanggalHariIni()
-    });
-
-    setData("keluar", data);
+    data.push({ barang: namaBarang, jumlah: jumlah, tanggal: tanggalHariIni() });
+    setData(STORAGE_KEY_KELUAR, data);
     document.getElementById("barangKeluar").value="";
     document.getElementById("jumlahKeluar").value="";
 
+    sinkronisasiKeRekapMasterOtomatis();
     loadData();
 }
 
-function tampilKeluar(){
-    let data = getData("keluar");
-    let html="";
-
-    data.forEach((item, index)=>{
+/* ==========================================================================
+   UI DATA DISPLAY & LOGIC INVENTARIS
+   ========================================================================== */
+function tampilPenjualan(){
+    let data = getData(STORAGE_KEY_PENJUALAN);
+    let html = "";
+    data.forEach((item, index) => {
         html += `
-        <li>
-            ${item.barang} (${item.jumlah})
-            <button class="btnhapus" onclick="hapusKeluar(${index})">Hapus</button>
-        </li>`;
+        <tr>
+            <td>${item.no}</td>
+            <td style="text-align:left;">${item.barang}</td>
+            <td>${item.qty}</td>
+            <td>${rupiah(item.harga)}</td>
+            <td>${rupiah(item.total)}</td>
+            <td>${item.tanggal}</td>
+            <td>
+                <button class="btn-warning btn-small" onclick="editPenjualan(${index})">✏️ Edit</button>
+                <button class="btn-danger btn-small" onclick="hapusPenjualan(${index})">🗑 Hapus</button>
+            </td>
+        </tr>`;
     });
-
-    document.getElementById("listKeluar").innerHTML = html;
+    document.getElementById("listPenjualan").innerHTML = html || '<tr><td colspan="7" style="color:#94a3b8; padding:20px;">Belum ada entri transaksi hari ini.</td></tr>';
 }
 
-function hapusKeluar(index){
-    let data = getData("keluar");
-    const item = data[index];
-    const namaBarang = (item.barang || '').toUpperCase();
-    const jumlah = Number(item.jumlah) || 0;
-    if (namaBarang && jumlah > 0) {
+function hapusPenjualan(index){
+    if(confirm("Hapus item data penjualan ini?")){
+        let data = getData(STORAGE_KEY_PENJUALAN);
+        const item = data[index];
         const stok = getStokData();
-        stok[namaBarang] = (stok[namaBarang] || 0) + jumlah;
+        stok[item.barang] = (stok[item.barang] || 0) + item.qty;
         setStokData(stok);
-    }
 
-    data.splice(index, 1);
-    setData("keluar", data);
-    loadData();
+        data.splice(index, 1);
+        setData(STORAGE_KEY_PENJUALAN, data);
+        sinkronisasiKeRekapMasterOtomatis();
+        loadData();
+    }
 }
 
-/* =========================
-   PENGELUARAN
-========================= */
-function tambahPengeluaran(){
-    let data = getData("pengeluaran");
-    data.push({
-        nama: document.getElementById("namaPengeluaran").value,
-        total: document.getElementById("nilaiPengeluaran").value
-    });
-
-    setData("pengeluaran", data);
-    document.getElementById("namaPengeluaran").value="";
-    document.getElementById("nilaiPengeluaran").value="";
-
-    loadData();
+function editPenjualan(index){
+    let data = getData(STORAGE_KEY_PENJUALAN);
+    let item = data[index];
+    document.getElementById("no").value = item.no;
+    document.getElementById("barang").value = item.barang;
+    document.getElementById("qty").value = item.qty;
+    document.getElementById("harga").value = Number(item.harga).toLocaleString("id-ID");
+    document.getElementById("total").value = item.total;
+    editIndex = index;
+    window.scrollTo({ top: document.getElementById("barang").offsetTop - 100, behavior: 'smooth' });
 }
 
 function tampilPengeluaran(){
-    let data = getData("pengeluaran");
-    let html="";
-
-    data.forEach((item, index)=>{
-        html += `
-        <li>
-            ${item.nama} - ${rupiah(item.total)}
-            <button class="btnhapus" onclick="hapusPengeluaran(${index})">Hapus</button>
-        </li>`;
+    let data = getData(STORAGE_KEY_PENGELUARAN);
+    let html = "";
+    data.forEach((item, index) => {
+        html += `<li><span>🔹 ${item.nama}</span><strong>${rupiah(item.total)}</strong></li>`;
     });
-
     document.getElementById("listPengeluaran").innerHTML = html;
 }
 
-function hapusPengeluaran(index){
-    let data = getData("pengeluaran");
-    data.splice(index, 1);
-    setData("pengeluaran", data);
-    loadData();
+function tampilMasuk(){
+    let data = getData(STORAGE_KEY_MASUK);
+    let html = "";
+    data.forEach(item => { html += `<li><span>📥 ${item.barang}</span><mark style="padding:2px 6px; border-radius:4px;">+${item.jumlah} Unit</mark></li>`; });
+    document.getElementById("listMasuk").innerHTML = html;
 }
 
-/* =========================
-   DASHBOARD
-========================= */
-function hitungDashboard(){
-    let penjualan = getData("penjualan");
-    let pengeluaran = getData("pengeluaran");
+function tampilKeluar(){
+    let data = getData(STORAGE_KEY_KELUAR);
+    let html = "";
+    data.forEach(item => { html += `<li><span>📤 ${item.barang}</span><mark style="background:#fee2e2; color:#991b1b; padding:2px 6px; border-radius:4px;">-${item.jumlah} Unit</mark></li>`; });
+    document.getElementById("listKeluar").innerHTML = html;
+}
 
-    let totalPenjualan = 0;
-    let totalHariIni = 0;
-    let totalPengeluaran = 0;
+function hitungDashboard(){
+    let penjualan = getData(STORAGE_KEY_PENJUALAN);
+    let pengeluaran = getData(STORAGE_KEY_PENGELUARAN);
+
+    let totalPenjualan = 0; let totalHariIni = 0; let totalPengeluaran = 0;
     let hariIni = tanggalHariIni();
 
-    penjualan.forEach(item=>{
+    penjualan.forEach(item => {
         totalPenjualan += Number(item.total);
-        if(item.tanggal === hariIni){
-            totalHariIni += Number(item.total);
-        }
+        if(item.tanggal === hariIni) totalHariIni += Number(item.total);
     });
-
-    pengeluaran.forEach(item=>{
-        totalPengeluaran += Number(item.total);
-    });
+    pengeluaran.forEach(item => { totalPengeluaran += Number(item.total); });
 
     document.getElementById("penghasilanHariIni").innerHTML = rupiah(totalHariIni);
     document.getElementById("totalPenjualan").innerHTML = rupiah(totalPenjualan);
@@ -408,351 +391,84 @@ function hitungDashboard(){
     document.getElementById("totalPendapatan").innerHTML = rupiah(totalPenjualan - totalPengeluaran);
 }
 
-/* =========================
-   LOAD DATA
-========================= */
 function loadData(){
     tampilPenjualan();
     tampilMasuk();
     tampilKeluar();
     tampilPengeluaran();
     hitungDashboard();
-
-    if (typeof tampilStok === "function") tampilStok();
-    if (typeof tampilSemuaStok === "function") tampilSemuaStok();
-
-    generateNomorPenjualan();
+    tampilStok();
+    tampilSemuaStok();
+    document.getElementById("no").value = getData(STORAGE_KEY_PENJUALAN).length + 1;
 }
 
-/* =========================
-   PDF PROFESIONAL
-========================= */
-function exportPDF(){
-    const { jsPDF } = window.jspdf;
-    const doc = new jsPDF();
-
-    let toko = localStorage.getItem("namaToko") || "Nama Toko";
-    let cabang = localStorage.getItem("namaCabang") || "-";
-    let penjualan = getData("penjualan");
-    let masuk = getData("masuk");
-    let keluar = getData("keluar");
-    let pengeluaran = getData("pengeluaran");
-
-    let totalJual = 0;
-    let totalKeluar = 0;
-
-    penjualan.forEach(item=>{ totalJual += Number(item.total); });
-    pengeluaran.forEach(item=>{ totalKeluar += Number(item.total); });
-
-    doc.setFontSize(18);
-    doc.text(toko.toUpperCase(), 14, 15);
-    doc.setFontSize(11);
-    doc.text("Cabang : " + cabang, 14, 22);
-    doc.text("Tanggal : " + tanggalHariIni(), 14, 28);
-
-    doc.autoTable({
-        startY: 35,
-        head:[["Ringkasan","Nominal"]],
-        body:[
-            ["Total Penjualan", rupiah(totalJual)],
-            ["Total Pengeluaran", rupiah(totalKeluar)],
-            ["Total Pendapatan", rupiah(totalJual - totalKeluar)]
-        ]
-    });
-
-    doc.autoTable({
-        startY: doc.lastAutoTable.finalY + 10,
-        head:[["No", "Barang", "Qty", "Harga", "Subtotal"]],
-        body: penjualan.map(item=>[item.no, item.barang, item.qty, rupiah(item.harga), rupiah(item.total)])
-    });
-
-    doc.autoTable({
-        startY: doc.lastAutoTable.finalY + 10,
-        head:[["No", "Barang Masuk", "Jumlah"]],
-        body: masuk.map((item, index)=>[index+1, item.barang, item.jumlah])
-    });
-
-    doc.autoTable({
-        startY: doc.lastAutoTable.finalY + 10,
-        head:[["No", "Barang Keluar", "Jumlah"]],
-        body: keluar.map((item, index)=>[index+1, item.barang, item.jumlah])
-    });
-
-    doc.autoTable({
-        startY: doc.lastAutoTable.finalY + 10,
-        head:[["No", "Pengeluaran", "Total"]],
-        body: pengeluaran.map((item, index)=>[index+1, item.nama, rupiah(item.total)])
-    });
-
-    doc.save("Laporan_" + toko + "_" + tanggalHariIni() + ".pdf");
-}
-
-function hapusSemuaData() {
-    const konfirmasi = confirm("Yakin ingin menghapus SEMUA data?");
-    if (!konfirmasi) return;
-
-    localStorage.removeItem("penjualan");
-    localStorage.removeItem("masuk");
-    localStorage.removeItem("keluar");
-    localStorage.removeItem("pengeluaran");
-
-    document.getElementById("listPenjualan").innerHTML = "";
-    document.getElementById("listMasuk").innerHTML = "";
-    document.getElementById("listKeluar").innerHTML = "";
-    document.getElementById("listPengeluaran").innerHTML = "";
-
-    document.getElementById("penghasilanHariIni").innerText = "Rp 0";
-    document.getElementById("totalPenjualan").innerText = "Rp 0";
-    document.getElementById("totalPengeluaran").innerText = "Rp 0";
-    document.getElementById("totalPendapatan").innerText = "Rp 0";
-
-    alert("Semua data berhasil dihapus!");
-}
-
-function lihatRekap() {
-    const tanggal = document.getElementById("tanggalRekap").value;
-    const penjualan = JSON.parse(localStorage.getItem("penjualan")) || [];
-    const pengeluaran = JSON.parse(localStorage.getItem("pengeluaran")) || [];
-    const barangMasuk = JSON.parse(localStorage.getItem("masuk")) || [];
-    const barangKeluar = JSON.parse(localStorage.getItem("keluar")) || [];
-
-    const jualHari = penjualan.filter(x => x.tanggal === tanggal);
-    const keluarHari = pengeluaran.filter(x => x.tanggal === tanggal);
-    const masukHari = barangMasuk.filter(x => x.tanggal === tanggal);
-    const barangKeluarHari = barangKeluar.filter(x => x.tanggal === tanggal);
-
-    let totalJual = 0;
-    let totalKeluar = 0;
-
-    jualHari.forEach(x => totalJual += Number(x.total));
-    keluarHari.forEach(x => totalKeluar += Number(x.total));
-
-    let html = `
-        <h3>📅 Rekapan Tanggal ${tanggal}</h3>
-        <hr>
-        <h3>🛒 Penjualan Barang</h3>
-        <table>
-        <tr>
-            <th>Barang</th>
-            <th>Qty</th>
-            <th>Harga</th>
-            <th>Total</th>
-        </tr>
-    `;
-
-    jualHari.forEach(item => {
-        html += `
-        <tr>
-            <td>${item.barang}</td>
-            <td>${item.qty}</td>
-            <td>Rp ${Number(item.harga).toLocaleString("id-ID")}</td>
-            <td>Rp ${Number(item.total).toLocaleString("id-ID")}</td>
-        </tr>`;
-    });
-
-    html += `</table><h3>💸 Pengeluaran Toko</h3><table><tr><th>Nama</th><th>Jumlah</th></tr>`;
-
-    keluarHari.forEach(item => {
-        html += `
-        <tr>
-            <td>${item.nama}</td>
-            <td>Rp ${Number(item.nilai).toLocaleString("id-ID")}</td>
-        </tr>`;
-    });
-
-    html += `</table><h3>📦 Barang Masuk</h3><table><tr><th>Barang</th><th>Jumlah</th></tr>`;
-
-    masukHari.forEach(item => {
-        html += `<tr><td>${item.barang}</td><td>${item.jumlah}</td></tr>`;
-    });
-
-    html += `</table><h3>📤 Barang Keluar</h3><table><tr><th>Barang</th><th>Jumlah</th></tr>`;
-
-    barangKeluarHari.forEach(item => {
-        html += `<tr><td>${item.barang}</td><td>${item.jumlah}</td></tr>`;
-    });
-
-    html += `
-    </table>
-    <hr>
-    <h2>Total Penjualan : Rp ${totalJual.toLocaleString("id-ID")}</h2>
-    <h2>Total Pengeluaran : Rp ${totalKeluar.toLocaleString("id-ID")}</h2>
-    <h2>Total Pendapatan : Rp ${(totalJual-totalKeluar).toLocaleString("id-ID")}</h2>
-    `;
-
-    document.getElementById("hasilRekap").innerHTML = html;
-}
-
-function generateNomorPenjualan(){
-    let data = getData("penjualan");
-    document.getElementById("no").value = data.length + 1;
-}
-
-function formatRupiahInput(input) {
-    let value = input.value.replace(/\D/g, '');
-    input.value = Number(value).toLocaleString("id-ID");
-}
-
-/* =========================
-   MANAJEMEN HALAMAN (NAVIGASI)
-========================= */
-function bukaHalaman(halaman) {
-    document.querySelectorAll('.halaman').forEach(el => { el.style.display = 'none'; });
-
-    const target = document.getElementById('halaman-' + halaman);
-    if (target) { target.style.display = 'block'; }
-
-    document.querySelectorAll('.nav-btn').forEach(btn => { btn.classList.remove('active'); });
-    const navBtn = document.getElementById('nav-' + halaman);
-    if (navBtn) { navBtn.classList.add('active'); }
-
-    if (halaman === 'lihatStok') {
-        tampilStok();
-    } else if (halaman === 'updateStok') {
-        tampilSemuaStok();
-    } else if (halaman === 'beranda') {
-        loadData();
-    }
-}
-
-/* =========================
-   MANAJEMEN STOK BARANG
-========================= */
-function getStokData() {
-    const data = localStorage.getItem(STORAGE_KEY_STOK);
-    return data ? JSON.parse(data) : {};
-}
-
-function setStokData(stok) {
-    localStorage.setItem(STORAGE_KEY_STOK, JSON.stringify(stok));
-}
+/* ==========================================================================
+   STOK MANAGEMENT CONTROLLER
+   ========================================================================== */
+function getStokData() { return JSON.parse(localStorage.getItem(STORAGE_KEY_STOK)) || {}; }
+function setStokData(stok) { localStorage.setItem(STORAGE_KEY_STOK, JSON.stringify(stok)); }
 
 function initStokDariDaftarBarang() {
-    const stok = getStokData();
-    let adaPerubahan = false;
-
+    const stok = getStokData(); let ubah = false;
     if (typeof daftarBarang !== 'undefined') {
         daftarBarang.forEach(nama => {
-            const bersih = nama.trim();
-            if (bersih && !(bersih in stok)) {
-                stok[bersih] = 0;
-                adaPerubahan = true;
-            }
+            const bersih = nama.trim().toUpperCase();
+            if (bersih && !(bersih in stok)) { stok[bersih] = 0; ubah = true; }
         });
     }
-
-    if (adaPerubahan) { setStokData(stok); }
+    if (ubah) setStokData(stok);
 }
 
 function tampilStok() {
     const stok = getStokData();
-    const keyword = (document.getElementById('cariStok').value || '').toUpperCase().trim();
-    let namaBarang = Object.keys(stok);
+    const keyword = (document.getElementById('cariStok')?.value || '').toUpperCase().trim();
+    let keys = Object.keys(stok);
 
-    if (keyword) {
-        namaBarang = namaBarang.filter(nama => nama.toUpperCase().includes(keyword));
-    }
-    namaBarang.sort();
+    if (keyword) keys = keys.filter(n => n.includes(keyword));
+    keys.sort();
 
-    let totalItem = namaBarang.length;
-    let totalTersedia = 0;
-    let totalHabis = 0;
+    let totalItem = keys.length; let tersedia = 0; let habis = 0;
+    keys.forEach(n => { if (stok[n] > 0) tersedia++; else habis++; });
 
-    namaBarang.forEach(nama => {
-        if (stok[nama] > 0) totalTersedia++;
-        else totalHabis++;
-    });
-
-    if (document.getElementById('totalItemStok')) document.getElementById('totalItemStok').textContent = totalItem;
-    if (document.getElementById('totalStokTersedia')) document.getElementById('totalStokTersedia').textContent = totalTersedia;
-    if (document.getElementById('totalStokHabis')) document.getElementById('totalStokHabis').textContent = totalHabis;
+    if(document.getElementById('totalItemStok')) document.getElementById('totalItemStok').textContent = totalItem;
+    if(document.getElementById('totalStokTersedia')) document.getElementById('totalStokTersedia').textContent = tersedia;
+    if(document.getElementById('totalStokHabis')) document.getElementById('totalStokHabis').textContent = habis;
 
     const tbody = document.getElementById('listStok');
-    const kosong = document.getElementById('stokKosong');
-
     if (!tbody) return;
-    if (namaBarang.length === 0) {
-        tbody.innerHTML = '';
-        if(kosong) kosong.style.display = 'block';
-        return;
-    }
-    if(kosong) kosong.style.display = 'none';
+    tbody.innerHTML = "";
 
-    let html = '';
-    namaBarang.forEach((nama, index) => {
-        const jumlah = stok[nama] || 0;
-        let statusClass = 'status-habis';
-        let statusText = 'Habis';
-        
-        if (jumlah > 0) {
-            statusClass = 'status-tersedia';
-            statusText = 'Tersedia (' + jumlah + ')';
-        }
-        if (jumlah > 0 && jumlah <= 5) {
-            statusClass = 'status-minim';
-            statusText = 'Minim (' + jumlah + ')';
-        }
-
-        html += `
-        <tr>
-            <td>${index + 1}</td>
-            <td style="text-align:left;">${nama}</td>
-            <td><strong>${jumlah}</strong></td>
-            <td><span class="${statusClass}">${statusText}</span></td>
-        </tr>`;
+    keys.forEach((nama, i) => {
+        const qty = stok[nama] || 0;
+        let badge = qty === 0 ? `<span class="status-badge status-danger">Habis (0)</span>` : (qty <= 5 ? `<span class="status-badge status-warning">Minim (${qty})</span>` : `<span class="status-badge status-ready">Aman (${qty})</span>`);
+        tbody.innerHTML += `<tr><td>${i+1}</td><td style="text-align:left;">${nama}</td><td><strong>${qty}</strong></td><td>${badge}</td></tr>`;
     });
-    tbody.innerHTML = html;
 }
 
 function tambahStok() {
-    const namaBarang = document.getElementById('stokBarangMasuk').value.trim().toUpperCase();
-    const jumlah = parseInt(document.getElementById('stokJumlahMasuk').value);
-
-    if (!namaBarang) {
-        tampilNotif('notifTambahStok', '❌ Nama barang harus diisi!', 'danger');
-        return;
-    }
-    if (!jumlah || jumlah < 1) {
-        tampilNotif('notifTambahStok', '❌ Jumlah tambahan harus lebih dari 0!', 'danger');
-        return;
-    }
+    const nama = document.getElementById('stokBarangMasuk').value.trim().toUpperCase();
+    const jml = parseInt(document.getElementById('stokJumlahMasuk').value);
+    if(!nama || !jml || jml < 1) return alert("Lengkapi data update stok!");
 
     const stok = getStokData();
-    if (!stok[namaBarang]) { stok[namaBarang] = 0; }
-
-    stok[namaBarang] += jumlah;
+    stok[nama] = (stok[nama] || 0) + jml;
     setStokData(stok);
-
-    tampilNotif('notifTambahStok', '✅ Stok ' + namaBarang + ' berhasil ditambah ' + jumlah + ' unit', 'success');
+    alert(`✅ Berhasil menambahkan ${jml} unit ke produk ${nama}`);
     document.getElementById('stokBarangMasuk').value = '';
     document.getElementById('stokJumlahMasuk').value = '';
     loadData();
 }
 
 function kurangiStok() {
-    const namaBarang = document.getElementById('stokBarangKeluar').value.trim().toUpperCase();
-    const jumlah = parseInt(document.getElementById('stokJumlahKeluar').value);
-
-    if (!namaBarang) {
-        tampilNotif('notifKurangStok', '❌ Nama barang harus diisi!', 'danger');
-        return;
-    }
-    if (!jumlah || jumlah < 1) {
-        tampilNotif('notifKurangStok', '❌ Jumlah pengurangan harus lebih dari 0!', 'danger');
-        return;
-    }
-
+    const nama = document.getElementById('stokBarangKeluar').value.trim().toUpperCase();
+    const jml = parseInt(document.getElementById('stokJumlahKeluar').value);
     const stok = getStokData();
-    if (!stok[namaBarang] || stok[namaBarang] < jumlah) {
-        const stokSaatIni = stok[namaBarang] || 0;
-        tampilNotif('notifKurangStok', '❌ Stok tidak mencukupi! (Sisa: ' + stokSaatIni + ')', 'danger');
-        return;
-    }
 
-    stok[namaBarang] -= jumlah;
+    if(!nama || !jml || !stok[nama] || stok[nama] < jml) return alert("Gagal, kuantitas stok tidak mencukupi atau barang tidak ditemukan!");
+
+    stok[nama] -= jml;
     setStokData(stok);
-
-    tampilNotif('notifKurangStok', '✅ Stok ' + namaBarang + ' berhasil dikurangi', 'success');
+    alert(`✅ Berhasil memotong ${jml} unit produk ${nama}`);
     document.getElementById('stokBarangKeluar').value = '';
     document.getElementById('stokJumlahKeluar').value = '';
     loadData();
@@ -760,46 +476,236 @@ function kurangiStok() {
 
 function tampilSemuaStok() {
     const stok = getStokData();
-    const namaBarang = Object.keys(stok).sort();
     const tbody = document.getElementById('listSemuaStok');
     if (!tbody) return;
-
-    let html = '';
-    namaBarang.forEach((nama, index) => {
-        const jumlah = stok[nama] || 0;
-        let statusClass = 'status-habis';
-        let statusText = 'Habis';
-        if (jumlah > 0) statusClass = 'status-tersedia';
-        if (jumlah > 0 && jumlah <= 5) statusClass = 'status-minim';
-
-        html += `
-        <tr>
-            <td>${index + 1}</td>
-            <td style="text-align:left;">${nama}</td>
-            <td><strong>${jumlah}</strong></td>
-        </tr>`;
-    });
-
-    if (namaBarang.length === 0) {
-        html = `<tr><td colspan="3" style="padding:30px;color:#94a3b8;">Belum ada data stok.</td></tr>`;
-    }
-    tbody.innerHTML = html;
+    tbody.innerHTML = Object.keys(stok).sort().map((n, i) => `<tr><td>${i+1}</td><td style="text-align:left;">${n}</td><td><strong>${stok[n]}</strong></td></tr>`).join('');
 }
 
 function resetSemuaStok() {
-    if (!confirm('⚠️ Yakin ingin mereset SEMUA stok ke 0?')) return;
-    const stok = getStokData();
-    Object.keys(stok).forEach(key => { stok[key] = 0; });
-    setStokData(stok);
-    loadData();
-    alert('✅ Semua stok berhasil direset ke 0');
+    if (confirm('⚠️ PERINGATAN! Anda ingin mereset seluruh kuantitas stok ke angka 0?')) {
+        const stok = getStokData();
+        Object.keys(stok).forEach(k => { stok[k] = 0; });
+        setStokData(stok); loadData();
+    }
 }
 
-function tampilNotif(elementId, pesan, tipe) {
-    const el = document.getElementById(elementId);
-    if (!el) return;
-    el.textContent = pesan;
-    el.style.display = 'block';
-    el.className = tipe === 'danger' ? 'notif-danger' : 'notif-success';
-    setTimeout(() => { el.style.display = 'none'; }, 4000);
+function formatRupiahInput(input) {
+    let value = input.value.replace(/\D/g, '');
+    input.value = value ? Number(value).toLocaleString("id-ID") : "";
+}
+
+function bukaHalaman(halaman) {
+    document.querySelectorAll('.halaman').forEach(el => el.style.display = 'none');
+    const target = document.getElementById('halaman-' + halaman);
+    if (target) target.style.display = 'block';
+
+    document.querySelectorAll('.nav-btn').forEach(btn => btn.classList.remove('active'));
+    const currentBtn = document.getElementById('nav-' + halaman);
+    if (currentBtn) currentBtn.classList.add('active');
+}
+
+/* ==========================================================================
+   LAPORAN GENERATOR PDF RINGKAS & ELEGAN + LOGO (PRO - TERPISAH JELAS)
+   ========================================================================== */
+function exportPDF() {
+    showLoading();
+
+    setTimeout(() => {
+        try {
+            const { jsPDF } = window.jspdf;
+            const doc = new jsPDF('p', 'mm', 'a4'); // Kertas A4 (210mm x 297mm)
+
+            let toko = (localStorage.getItem("namaToko") || "AUDIO MINIATUR").toUpperCase();
+            let cabang = (localStorage.getItem("namaCabang") || "PUSAT").toUpperCase();
+            
+            let penjualan = getData("penjualan");
+            let pengeluaran = getData("pengeluaran");
+            let masuk = getData("masuk");
+            let keluar = getData("keluar");
+
+            let totalJual = 0;
+            let totalKeluar = 0;
+
+            penjualan.forEach(item => { totalJual += Number(item.total || 0); });
+            pengeluaran.forEach(item => { totalKeluar += Number(item.total || item.nilai || 0); });
+            let profitBersih = totalJual - totalKeluar;
+
+            // =======================================================
+            // 1. HEADER MINIMALIS & MODERN + LOGO TOKO
+            // =======================================================
+            doc.setFillColor(37, 99, 235); // Biru Safir
+            doc.rect(0, 0, 210, 32, 'F');
+
+            // Nama Toko & Subtitle (Kiri)
+            doc.setTextColor(255, 255, 255);
+            doc.setFont("Helvetica", "bold");
+            doc.setFontSize(20);
+            doc.text(toko, 14, 14);
+
+            doc.setFont("Helvetica", "normal");
+            doc.setFontSize(9);
+            doc.text(`LAPORAN PENJUALAN • CABANG: ${cabang}`, 14, 20);
+            doc.text(`Periode Rekap: ${tanggalHariIni()}`, 14, 25);
+
+            // Render Logo Toko (Kanan)
+            try {
+                const imgLogo = document.querySelector(".nav-logo") || document.querySelector(".logo");
+                if (imgLogo) {
+                    doc.addImage(imgLogo, 'PNG', 175, 5, 22, 22);
+                }
+            } catch (e) {
+                console.log("Logo image tidak termuat di PDF: ", e);
+            }
+
+            doc.setTextColor(30, 41, 59); // Reset warna teks ke gelap
+
+            // =======================================================
+            // 2. WIDGET FINANSIAL RINGKAS (BERJAJAR)
+            // =======================================================
+            doc.setFont("Helvetica", "bold");
+            doc.setFontSize(11);
+            doc.text("I. IKHTISAR KEUANGAN HARI INI", 14, 40);
+
+            doc.autoTable({
+                startY: 43,
+                head: [["OMZET PENJUALAN", "TOTAL PENGELUARAN", "PROFIT BERSIH"]],
+                body: [[rupiah(totalJual), rupiah(totalKeluar), rupiah(profitBersih)]],
+                theme: 'grid',
+                headStyles: { fillColor: [30, 41, 59], textColor: [255, 255, 255], halign: 'center' },
+                bodyStyles: { halign: 'center', fontStyle: 'bold', fontSize: 11 },
+                didParseCell: function(data) {
+                    if (data.section === 'body' && data.column.index === 2) {
+                        data.cell.styles.textColor = [5, 150, 105]; // Warna Hijau untuk Profit
+                    }
+                }
+            });
+
+            // =======================================================
+            // 3. TABEL PENJUALAN BARANG (LEBIH RAPAT)
+            // =======================================================
+            let currentY = doc.lastAutoTable.finalY + 8;
+            doc.setFont("Helvetica", "bold");
+            doc.setFontSize(11);
+            doc.text("II. RINCIAN BARANG TERJUAL", 14, currentY);
+
+            doc.autoTable({
+                startY: currentY + 3,
+                head: [["No", "Nama Barang", "Qty", "Harga Satuan", "Subtotal"]],
+                body: penjualan.length > 0 ? 
+                    penjualan.map(item => [
+                        item.no || 1, 
+                        item.barang.toUpperCase(), 
+                        `${item.qty} Pcs`, 
+                        rupiah(item.harga), 
+                        rupiah(item.total)
+                    ]) : [["-", "Tidak ada transaksi penjualan", "-", "-", "-"]],
+                theme: 'striped',
+                styles: { cellPadding: 2, fontSize: 9 },
+                headStyles: { fillColor: [37, 99, 235], textColor: [255, 255, 255] },
+                columnStyles: {
+                    0: { halign: 'center', width: 10 },
+                    2: { halign: 'center', width: 20 },
+                    3: { halign: 'right', width: 35 },
+                    4: { halign: 'right', fontStyle: 'bold', width: 35 }
+                }
+            });
+
+            // =======================================================
+            // 4. BAGIAN OPERASIONAL (BIAYA / PENGELUARAN)
+            // =======================================================
+            currentY = doc.lastAutoTable.finalY + 8;
+            if (currentY > 230) {
+                doc.addPage();
+                currentY = 20;
+            }
+
+            doc.setFont("Helvetica", "bold");
+            doc.setFontSize(11);
+            doc.text("III. OPERASIONAL BIAYA & PENGELUARAN TOKO", 14, currentY);
+
+            doc.autoTable({
+                startY: currentY + 3,
+                head: [["Keperluan Operasional / Biaya", "Nominal Pengeluaran"]],
+                body: pengeluaran.length > 0 ? 
+                    pengeluaran.map(item => [item.nama.toUpperCase(), rupiah(item.total || item.nilai)]) : [["Tidak ada pengeluaran harian", "-"]],
+                theme: 'grid',
+                styles: { cellPadding: 2, fontSize: 8.5 },
+                headStyles: { fillColor: [185, 28, 28] }, // Warna Merah Gelap untuk Pengeluaran
+                columnStyles: { 1: { halign: 'right', fontStyle: 'bold', width: 45 } }
+            });
+
+            // =======================================================
+            // 5. STRUKTUR 2 KOLOM YANG SANGAT JELAS UNTUK MUTASI LOGISTIK
+            // =======================================================
+            currentY = doc.lastAutoTable.finalY + 8;
+            if (currentY > 220) {
+                doc.addPage();
+                currentY = 20;
+            }
+
+            doc.setFont("Helvetica", "bold");
+            doc.setFontSize(11);
+            doc.text("IV. RIWAYAT MUTASI LOGISTIK GUDANG (BARANG MASUK vs KELUAR)", 14, currentY);
+
+            // Kolom Kiri: DATA BARANG MASUK 🟢 (HIJAU EMERALD)
+            let dataMasuk = masuk.length > 0 ? 
+                masuk.map((item, idx) => [idx + 1, item.barang.toUpperCase(), `+ ${item.jumlah} Pcs`]) : [["-", "Tidak ada barang masuk", "-"]];
+
+            // Kolom Kanan: DATA BARANG KELUAR 🔴 (MERAH/ORANYE)
+            let dataKeluar = keluar.length > 0 ? 
+                keluar.map((item, idx) => [idx + 1, item.barang.toUpperCase(), `- ${item.jumlah} Pcs`]) : [["-", "Tidak ada barang keluar", "-"]];
+
+            // RENDER TABEL SEBELAH KIRI (BARANG MASUK - HIJAU)
+            doc.autoTable({
+                startY: currentY + 3,
+                margin: { right: 110 }, // Lebar tabel dibatasi sampai setengah halaman sebelah kiri (lebar ~96mm)
+                head: [["No", "Barang MASUK", "Qty"]],
+                body: dataMasuk,
+                theme: 'grid',
+                styles: { cellPadding: 2, fontSize: 8 },
+                headStyles: { fillColor: [5, 150, 105] }, // Hijau Emerald
+                columnStyles: { 
+                    0: { halign: 'center', width: 10 },
+                    2: { halign: 'center', fontStyle: 'bold', width: 20 } 
+                }
+            });
+
+            // RENDER TABEL SEBELAH KANAN (BARANG KELUAR - ORANYE) MENGGUNAKAN STARTY YANG SAMA
+            doc.autoTable({
+                startY: currentY + 3,
+                margin: { left: 106 }, // Mulai dari sisi tengah halaman (X: 106mm) ke kanan
+                head: [["No", "Barang KELUAR", "Qty"]],
+                body: dataKeluar,
+                theme: 'grid',
+                styles: { cellPadding: 2, fontSize: 8 },
+                headStyles: { fillColor: [217, 119, 6] }, // Oranye / Amber Gelap
+                columnStyles: { 
+                    0: { halign: 'center', width: 10 },
+                    2: { halign: 'center', fontStyle: 'bold', width: 20 } 
+                }
+            });
+
+            // Menentukan letak Y final berdasarkan tabel logistik yang paling panjang
+            let finalLeftY = doc.lastAutoTable.finalY;
+            currentY = finalLeftY + 12;
+
+            // =======================================================
+            // 6. AREA SIGNATURE (TANDA TANGAN)
+            // =======================================================
+            if (currentY > 250) {
+                doc.addPage();
+                currentY = 20;
+            }
+
+
+            // EXPORT FILE PDF
+            doc.save(`REKAP_MUTASI_${cabang}_${dapatkanTanggalYMD()}.pdf`);
+
+        } catch (error) {
+            console.error("PDF Export Error: ", error);
+            alert("Terjadi kesalahan sistem saat mengekspor PDF.");
+        } finally {
+            hideLoading();
+        }
+    }, 600);
 }
